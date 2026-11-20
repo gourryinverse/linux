@@ -4746,17 +4746,20 @@ out:
 
 /*
  * Whether the slowpath must drop its placement constraints to make progress.
- * A private request is unreachable once no node in its zonelist is in its
- * nodemask and allowed by the cpuset.
+ * For a private zonelist or a nodemask that includes a private node, check
+ * for a zone that the nodemask and cpuset both allow.
  */
 static bool alloc_constraints_unreachable(gfp_t gfp,
 					  const struct alloc_context *ac)
 {
-	bool private_zlist;
+	bool private_zlist, private_node;
 	struct zoneref *z;
 	struct zone *zone;
 
 	private_zlist = ac->alloc_flags & ALLOC_ZONELIST_PRIVATE;
+	private_node = ac->nodemask &&
+		       nodes_intersects(*ac->nodemask,
+					node_states[N_MEMORY_PRIVATE]);
 
 	/*
 	 * It's possible that cpuset's mems_allowed and the nodemask from
@@ -4769,12 +4772,12 @@ static bool alloc_constraints_unreachable(gfp_t gfp,
 	 * when it does not intersect with the cpuset restrictions) or the
 	 * caller can deal with a violated nodemask.
 	 */
-	if (!private_zlist)
+	if (!private_zlist && !private_node)
 		return cpusets_enabled() && ac->nodemask &&
 		       !cpuset_nodemask_valid_mems_allowed(ac->nodemask);
 
 	/* A strict local private request keeps its allocation domain. */
-	if (gfp & __GFP_THISNODE)
+	if (private_zlist && (gfp & __GFP_THISNODE))
 		return false;
 
 	/*
