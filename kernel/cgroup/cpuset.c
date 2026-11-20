@@ -4620,7 +4620,17 @@ void cpuset_nodes_allowed(struct cgroup *cgroup, nodemask_t *mask)
  */
 static int cpuset_spread_node(int *rotor)
 {
-	return *rotor = next_node_in(*rotor, current->mems_allowed);
+	nodemask_t common;
+
+	/* Spread page cache only over memory that ordinary allocations use. */
+	if (!nodes_and(common, current->mems_allowed,
+		       node_states[N_MEMORY_COMMON]))
+		return numa_mem_id();
+
+	if (*rotor == NUMA_NO_NODE)
+		return *rotor = node_random(&common);
+
+	return *rotor = next_node_in(*rotor, common);
 }
 
 /**
@@ -4628,10 +4638,6 @@ static int cpuset_spread_node(int *rotor)
  */
 int cpuset_mem_spread_node(void)
 {
-	if (current->cpuset_mem_spread_rotor == NUMA_NO_NODE)
-		current->cpuset_mem_spread_rotor =
-			node_random(&current->mems_allowed);
-
 	return cpuset_spread_node(&current->cpuset_mem_spread_rotor);
 }
 
