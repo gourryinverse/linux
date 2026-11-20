@@ -782,6 +782,9 @@ struct auto_movable_stats {
 static void auto_movable_stats_account_zone(struct auto_movable_stats *stats,
 					    struct zone *zone)
 {
+	if (node_memory_is_private(zone_to_nid(zone)))
+		return;
+
 	if (zone_idx(zone) == ZONE_MOVABLE) {
 		stats->movable_pages += zone->present_pages;
 	} else {
@@ -807,6 +810,9 @@ static int auto_movable_stats_account_group(struct memory_group *group,
 	const int ratio = READ_ONCE(auto_movable_ratio);
 	struct auto_movable_group_stats *stats = arg;
 	long pages;
+
+	if (node_memory_is_private(group->nid))
+		return 0;
 
 	/*
 	 * We don't support modifying the config while the auto-movable online
@@ -989,6 +995,13 @@ static struct zone *auto_movable_zone_for_pfn(int nid,
 			online_pages += PAGES_PER_SECTION;
 		}
 	}
+
+	/*
+	 * Private memory is outside the ratio, and a kernel zone on a private
+	 * node supplies no kernel memory. Online it MOVABLE.
+	 */
+	if (node_memory_is_private(nid))
+		return &NODE_DATA(nid)->node_zones[ZONE_MOVABLE];
 
 	/*
 	 * Online MOVABLE if we could *currently* online all remaining parts

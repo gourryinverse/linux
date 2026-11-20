@@ -523,6 +523,17 @@ The following module parameters are currently defined:
 				 present, for example, because of some firmware
 				 allocations.
 
+				 Memory on private memory nodes is not
+				 accounted, like ZONE_DEVICE memory: ordinary
+				 kernel allocations cannot use it, even in a
+				 kernel zone.
+				 The ``auto-movable`` policy onlines it to
+				 ZONE_MOVABLE, which keeps it offlinable, unless
+				 the ratio is 0 or its memory group already has
+				 memory in a kernel zone. Explicit
+				 ``online_kernel`` and ``online_movable`` are not
+				 affected.
+
 				 Note that ZONE_NORMAL memory provided by one
 				 memory device does not allow for more
 				 ZONE_MOVABLE memory for a different memory
