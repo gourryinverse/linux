@@ -4740,9 +4740,20 @@ out:
 	return ret;
 }
 
-static inline bool
-check_retry_cpuset(int cpuset_mems_cookie, struct alloc_context *ac)
+/*
+ * Whether the slowpath must drop its placement constraints to make progress.
+ * A private request is unreachable once no node in its zonelist is in its
+ * nodemask and allowed by the cpuset.
+ */
+static bool alloc_constraints_unreachable(gfp_t gfp,
+					  const struct alloc_context *ac)
 {
+	bool private_zlist;
+	struct zoneref *z;
+	struct zone *zone;
+
+	private_zlist = ac->alloc_flags & ALLOC_ZONELIST_PRIVATE;
+
 	/*
 	 * It's possible that cpuset's mems_allowed and the nodemask from
 	 * mempolicy don't intersect. This should be normally dealt with by
@@ -4754,23 +4765,54 @@ check_retry_cpuset(int cpuset_mems_cookie, struct alloc_context *ac)
 	 * when it does not intersect with the cpuset restrictions) or the
 	 * caller can deal with a violated nodemask.
 	 */
-	if (cpusets_enabled() && ac->nodemask &&
-			!cpuset_nodemask_valid_mems_allowed(ac->nodemask)) {
-		ac->nodemask = NULL;
-		return true;
+	if (!private_zlist)
+		return cpusets_enabled() && ac->nodemask &&
+		       !cpuset_nodemask_valid_mems_allowed(ac->nodemask);
+
+	/* A strict local private request keeps its allocation domain. */
+	if (gfp & __GFP_THISNODE)
+		return false;
+
+	/*
+	 * Any zone type counts: neither a GFP zone restriction nor an
+	 * exhausted node makes a reachable node ineligible.
+	 */
+	for_each_zone_zonelist_nodemask(zone, z, ac->zonelist, MAX_NR_ZONES - 1,
+					ac->nodemask) {
+		if (!cpusets_enabled() ||
+		    node_isset(zone_to_nid(zone), cpuset_current_mems_allowed))
+			return false;
 	}
+	return true;
+}
+
+static bool check_retry_cpuset_zonelist(gfp_t gfp, struct alloc_context *ac,
+					unsigned int cpuset_mems_cookie,
+					unsigned int zonelist_iter_cookie)
+{
+	bool unreachable = alloc_constraints_unreachable(gfp, ac);
 
 	/*
 	 * When updating a task's mems_allowed or mempolicy nodemask, it is
 	 * possible to race with parallel threads in such a way that our
 	 * allocation can fail while the mask is being updated. If we are about
 	 * to fail, check if the cpuset changed during allocation and if so,
-	 * retry.
+	 * retry. A zonelist rebuild is handled the same way. Use the cookies
+	 * from the start of the attempt, so that a change racing with the
+	 * reachability check above also retries with the constraints intact.
 	 */
-	if (read_mems_allowed_retry(cpuset_mems_cookie))
+	if (read_mems_allowed_retry(cpuset_mems_cookie) ||
+	    check_retry_zonelist(zonelist_iter_cookie))
 		return true;
+	if (!unreachable)
+		return false;
 
-	return false;
+	ac->nodemask = NULL;
+	if (ac->alloc_flags & ALLOC_ZONELIST_PRIVATE) {
+		ac->alloc_flags &= ~ALLOC_ZONELIST_PRIVATE;
+		ac->zonelist = node_zonelist(ac->preferred_nid, gfp);
+	}
+	return true;
 }
 
 static void check_alloc_stall_warn(gfp_t gfp_mask, const nodemask_t *nodemask,
@@ -5051,8 +5093,8 @@ retry:
 	 * infinite retries. No "goto retry;" can be placed above this check
 	 * unless it can execute just once.
 	 */
-	if (check_retry_cpuset(cpuset_mems_cookie, ac) ||
-	    check_retry_zonelist(zonelist_iter_cookie))
+	if (check_retry_cpuset_zonelist(gfp_mask, ac, cpuset_mems_cookie,
+					zonelist_iter_cookie))
 		goto restart;
 
 	if (should_reclaim_retry(gfp_mask, order, ac, alloc_flags,
@@ -5086,8 +5128,8 @@ retry:
 	 * Deal with possible cpuset update races or zonelist updates to avoid
 	 * a unnecessary OOM kill.
 	 */
-	if (check_retry_cpuset(cpuset_mems_cookie, ac) ||
-	    check_retry_zonelist(zonelist_iter_cookie))
+	if (check_retry_cpuset_zonelist(gfp_mask, ac, cpuset_mems_cookie,
+					zonelist_iter_cookie))
 		goto restart;
 
 	/* Reclaim has failed us, start killing things */
@@ -5112,8 +5154,8 @@ nopage:
 	 * Deal with possible cpuset update races or zonelist updates to avoid
 	 * a unnecessary OOM kill.
 	 */
-	if (check_retry_cpuset(cpuset_mems_cookie, ac) ||
-	    check_retry_zonelist(zonelist_iter_cookie))
+	if (check_retry_cpuset_zonelist(gfp_mask, ac, cpuset_mems_cookie,
+					zonelist_iter_cookie))
 		goto restart;
 
 	/*
@@ -5164,6 +5206,7 @@ static inline bool prepare_alloc_pages(gfp_t gfp_mask, unsigned int order,
 		unsigned int *alloc_flags)
 {
 	ac->highest_zoneidx = gfp_zone(gfp_mask);
+	ac->preferred_nid = preferred_nid;
 	ac->zonelist = select_zonelist(preferred_nid, gfp_mask, *alloc_flags);
 	ac->nodemask = nodemask;
 	ac->migratetype = gfp_migratetype(gfp_mask);
