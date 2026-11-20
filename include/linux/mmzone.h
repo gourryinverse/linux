@@ -1873,6 +1873,17 @@ static inline struct pglist_data *NODE_DATA(int nid)
 
 #endif /* !CONFIG_NUMA */
 
+/*
+ * Whether the System RAM on @nid is private memory. All System RAM on a node
+ * shares the features set before any of it is onlined, so this holds before
+ * the first block publishes N_MEMORY_PRIVATE.
+ */
+static inline bool node_memory_is_private(int nid)
+{
+	return !(READ_ONCE(NODE_DATA(nid)->memory_features) &
+		 NODE_MEMORY_FEAT_COMMON);
+}
+
 extern struct pglist_data *first_online_pgdat(void);
 extern struct pglist_data *next_online_pgdat(struct pglist_data *pgdat);
 extern struct zone *next_zone(struct zone *zone);
