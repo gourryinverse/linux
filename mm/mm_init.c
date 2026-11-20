@@ -77,6 +77,7 @@ static const char * const zonelist_names[] __initconst = {
 #ifdef CONFIG_NUMA
 	[ZONELIST_NOFALLBACK] = "thisnode",
 	[ZONELIST_PRIVATE] = "private",
+	[ZONELIST_RECLAIM] = "reclaim",
 #endif
 };
 static_assert(ARRAY_SIZE(zonelist_names) == MAX_ZONELISTS);

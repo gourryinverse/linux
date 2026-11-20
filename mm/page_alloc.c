@@ -6058,9 +6058,11 @@ static void build_node_zonelist(pg_data_t *pgdat, const nodemask_t *candidates,
 	nodemask_t used_mask = NODE_MASK_NONE;
 	int local_node = pgdat->node_id;
 	int prev_node = local_node;
+	bool fallback = zlidx == ZONELIST_FALLBACK;
 	int node;
 
-	pr_info("Fallback order for Node %d: ", local_node);
+	if (fallback)
+		pr_info("Fallback order for Node %d: ", local_node);
 
 	while ((node = find_next_best_node_in(local_node, &used_mask,
 					      candidates)) >= 0) {
@@ -6069,18 +6071,20 @@ static void build_node_zonelist(pg_data_t *pgdat, const nodemask_t *candidates,
 		 * So adding penalty to the first node in same
 		 * distance group to make it round-robin.
 		 */
-		if (node_distance(local_node, node) !=
+		if (fallback && node_distance(local_node, node) !=
 		    node_distance(local_node, prev_node))
 			node_load[node] += 1;
 
 		zonerefs += build_zonerefs_node(NODE_DATA(node), zonerefs);
-		pr_cont("%d ", node);
+		if (fallback)
+			pr_cont("%d ", node);
 		prev_node = node;
 	}
 
 	zonerefs->zone = NULL;
 	zonerefs->zone_idx = 0;
-	pr_cont("\n");
+	if (fallback)
+		pr_cont("\n");
 }
 
 static void update_policy_zone(pg_data_t *pgdat)
@@ -6093,6 +6097,24 @@ static void update_policy_zone(pg_data_t *pgdat)
 	}
 }
 
+static void build_reclaim_zonelist(pg_data_t *pgdat)
+{
+	struct zonelist *lists = pgdat->node_zonelists;
+
+	/*
+	 * Preserve the exact fallback order when the candidates match: a second
+	 * build reads the node_load penalties the fallback build just added.
+	 */
+	if (nodes_equal(node_states[N_MEMORY_RECLAIM],
+			node_states[N_MEMORY_COMMON])) {
+		lists[ZONELIST_RECLAIM] = lists[ZONELIST_FALLBACK];
+		return;
+	}
+
+	build_node_zonelist(pgdat, &node_states[N_MEMORY_RECLAIM],
+			    ZONELIST_RECLAIM);
+}
+
 static void build_zonelists(pg_data_t *pgdat)
 {
 	int nid = pgdat->node_id;
@@ -6103,6 +6125,8 @@ static void build_zonelists(pg_data_t *pgdat)
 			     node_state(nid, N_MEMORY_COMMON));
 	build_local_zonelist(pgdat, ZONELIST_PRIVATE,
 			     node_state(nid, N_MEMORY_PRIVATE));
+	build_reclaim_zonelist(pgdat);
+
 	if (node_state(nid, N_MEMORY_COMMON))
 		update_policy_zone(pgdat);
 }

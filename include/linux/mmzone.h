@@ -1467,9 +1467,15 @@ enum {
 	 */
 	ZONELIST_NOFALLBACK,	/* zonelist without fallback (__GFP_THISNODE) */
 	ZONELIST_PRIVATE,	/* local private-node access, no fallback */
+	ZONELIST_RECLAIM,	/* all reclaim-capable nodes */
 #endif
 	MAX_ZONELISTS
 };
+
+#ifndef CONFIG_NUMA
+/* Without NUMA, the fallback zonelist covers all reclaim-capable memory. */
+#define ZONELIST_RECLAIM	ZONELIST_FALLBACK
+#endif
 
 /*
  * This struct contains information about a zone in a zonelist. It is stored
