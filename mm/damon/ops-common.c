@@ -17,6 +17,9 @@
 
 static bool damon_folio_acceptable(struct folio *folio, bool monitor)
 {
+	if (!folio_is_common_memory(folio))
+		return false;
+
 	return folio_test_lru(folio) ||
 		(monitor && folio_test_hugetlb(folio));
 }
