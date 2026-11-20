@@ -72,6 +72,15 @@ EXPORT_SYMBOL(__zero_page);
 #ifdef CONFIG_DEBUG_MEMORY_INIT
 int __meminitdata mminit_loglevel;
 
+static const char * const zonelist_names[] __initconst = {
+	[ZONELIST_FALLBACK] = "general",
+#ifdef CONFIG_NUMA
+	[ZONELIST_NOFALLBACK] = "thisnode",
+	[ZONELIST_PRIVATE] = "private",
+#endif
+};
+static_assert(ARRAY_SIZE(zonelist_names) == MAX_ZONELISTS);
+
 /* The zonelists are simply reported, validation is manual. */
 void __init mminit_verify_zonelist(void)
 {
@@ -99,8 +108,7 @@ void __init mminit_verify_zonelist(void)
 
 			/* Print information about the zonelist */
 			printk(KERN_DEBUG "mminit::zonelist %s %d:%s = ",
-				listid > 0 ? "thisnode" : "general", nid,
-				zone->name);
+				zonelist_names[listid], nid, zone->name);
 
 			/* Iterate the zonelist */
 			for_each_zone_zonelist(zone, z, zonelist, zoneid)
@@ -2645,7 +2653,6 @@ void __init mm_core_init(void)
 	init_zero_page_pfn();
 
 	/* Initializations relying on SMP setup */
-	BUILD_BUG_ON(MAX_ZONELISTS > 2);
 	build_all_zonelists(NULL);
 	page_alloc_init_cpuhp();
 	alloc_tag_sec_init();

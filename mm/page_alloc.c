@@ -5847,10 +5847,8 @@ static int build_zonerefs_node(pg_data_t *pgdat, struct zoneref *zonerefs)
 	do {
 		zone_type--;
 		zone = pgdat->node_zones + zone_type;
-		if (populated_zone(zone)) {
+		if (populated_zone(zone))
 			zoneref_set_zone(zone, &zonerefs[nr_zones++]);
-			check_highest_zone(zone_type);
-		}
 	} while (zone_type);
 
 	return nr_zones;
@@ -6002,6 +6000,16 @@ static void build_node_zonelist(pg_data_t *pgdat, const nodemask_t *candidates,
 	pr_cont("\n");
 }
 
+static void update_policy_zone(pg_data_t *pgdat)
+{
+	enum zone_type type;
+
+	for (type = 0; type < MAX_NR_ZONES; type++) {
+		if (populated_zone(&pgdat->node_zones[type]))
+			check_highest_zone(type);
+	}
+}
+
 static void build_zonelists(pg_data_t *pgdat)
 {
 	int nid = pgdat->node_id;
@@ -6010,6 +6018,10 @@ static void build_zonelists(pg_data_t *pgdat)
 			    ZONELIST_FALLBACK);
 	build_local_zonelist(pgdat, ZONELIST_NOFALLBACK,
 			     node_state(nid, N_MEMORY_COMMON));
+	build_local_zonelist(pgdat, ZONELIST_PRIVATE,
+			     node_state(nid, N_MEMORY_PRIVATE));
+	if (node_state(nid, N_MEMORY_COMMON))
+		update_policy_zone(pgdat);
 }
 
 #ifdef CONFIG_HAVE_MEMORYLESS_NODES
