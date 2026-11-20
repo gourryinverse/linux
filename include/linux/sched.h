@@ -1387,6 +1387,7 @@ struct task_struct {
 	short				il_prev;
 	u8				il_weight;
 	short				pref_node_fork;
+	bool				private_alloc_failed;
 #endif
 #ifdef CONFIG_NUMA_BALANCING
 	int				numa_scan_seq;

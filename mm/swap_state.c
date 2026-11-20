@@ -802,6 +802,9 @@ static struct folio *swap_cache_read_folio_sync(swp_entry_t entry, gfp_t gfp,
 	struct swap_io_ctx ctx = {};
 	struct folio *folio;
 
+	/* A failure reading a neighbor must not decide the fault. */
+	if (unlikely(private_alloc_failed()))
+		set_private_alloc_failed(false);
 	folio = swap_cache_read_folio(&ctx, entry, gfp, mpol, ilx, false);
 	swap_read_submit(&ctx);
 	return folio;

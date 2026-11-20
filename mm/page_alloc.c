@@ -4147,6 +4147,10 @@ __alloc_pages_may_oom(gfp_t gfp_mask, unsigned int order,
 	 * failures more gracefully we should just bail out here.
 	 */
 
+	/* Exhausting a private pool is not a system OOM. */
+	if (unlikely(ac->alloc_flags & ALLOC_ZONELIST_PRIVATE))
+		goto out;
+
 	/* Exhausted what can be done so it's blame time */
 	if (out_of_memory(&oc) ||
 	    WARN_ON_ONCE_GFP(gfp_mask & __GFP_NOFAIL, gfp_mask)) {
@@ -5190,6 +5194,9 @@ nopage:
 fail:
 	warn_alloc(gfp_mask, ac->nodemask,
 			"page allocation failure: order:%u", order);
+	/* Larger fault allocations can fall back to order 0. */
+	if (!order && (ac->alloc_flags & ALLOC_ZONELIST_PRIVATE))
+		set_private_alloc_failed(true);
 got_pg:
 	/* A rebuild during the walk may have handed out an ineligible zone. */
 	if (page && check_retry_zonelist(zonelist_iter_cookie)) {

@@ -66,6 +66,28 @@ bool madvise_free_try_prepare_folio(struct folio *folio, int nr_mappings);
 void node_set_memory_state(int nid, unsigned long features);
 void node_clear_memory_state(int nid);
 
+#ifdef CONFIG_NUMA
+static inline bool private_alloc_failed(void)
+{
+	return current->private_alloc_failed;
+}
+
+static inline void set_private_alloc_failed(bool failed)
+{
+	if (in_task())
+		current->private_alloc_failed = failed;
+}
+#else
+static inline bool private_alloc_failed(void)
+{
+	return false;
+}
+
+static inline void set_private_alloc_failed(bool failed)
+{
+}
+#endif
+
 /*
  * Common memory is available to generic MM services. ZONE_DEVICE folios do
  * not qualify even when their NUMA node is common.

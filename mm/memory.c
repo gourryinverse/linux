@@ -7010,8 +7010,10 @@ vm_fault_t handle_mm_fault(struct vm_area_struct *vma, unsigned long address,
 	 * Enable the memcg OOM handling for faults triggered in user
 	 * space.  Kernel faults are handled more gracefully.
 	 */
-	if (flags & FAULT_FLAG_USER)
+	if (flags & FAULT_FLAG_USER) {
 		mem_cgroup_enter_user_fault();
+		set_private_alloc_failed(false);
+	}
 
 	lru_gen_enter_fault(vma);
 
@@ -7038,6 +7040,8 @@ vm_fault_t handle_mm_fault(struct vm_area_struct *vma, unsigned long address,
 
 	if (flags & FAULT_FLAG_USER) {
 		mem_cgroup_exit_user_fault();
+		if (unlikely(ret & VM_FAULT_OOM) && private_alloc_failed())
+			ret = (ret & ~VM_FAULT_OOM) | VM_FAULT_SIGBUS;
 		/*
 		 * The task may have entered a memcg OOM situation but
 		 * if the allocation error was handled gracefully (no
