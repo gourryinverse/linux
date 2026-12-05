@@ -4578,8 +4578,13 @@ static void lru_gen_age_node(struct pglist_data *pgdat, struct scan_control *sc)
 	 * The main goal is to OOM kill if every generation from all memcgs is
 	 * younger than min_ttl. However, another possibility is all memcgs are
 	 * either too small or below min.
+	 *
+	 * The kill is global: the victim need not have any memory on this node.
+	 * A private node is a fixed pool whose exhaustion fails its own
+	 * allocations instead, so only a common node may OOM kill here.
 	 */
-	if (!reclaimable && mutex_trylock(&oom_lock)) {
+	if (!reclaimable && node_state(pgdat->node_id, N_MEMORY_COMMON) &&
+	    mutex_trylock(&oom_lock)) {
 		struct oom_control oc = {
 			.gfp_mask = sc->gfp_mask,
 		};
