@@ -272,6 +272,10 @@ page_reporting_process_zone(struct page_reporting_dev_info *prdev,
 	unsigned long watermark;
 	int err = 0;
 
+	/* Free memory outside common memory is left to its owner. */
+	if (!node_state(zone_to_nid(zone), N_MEMORY_COMMON))
+		return err;
+
 	/* Generate minimum watermark to be able to guarantee progress */
 	watermark = low_wmark_pages(zone) +
 		    (prdev->capacity << page_reporting_order);
