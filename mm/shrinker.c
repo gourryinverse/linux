@@ -633,6 +633,7 @@ static unsigned long shrink_slab_memcg(gfp_t gfp_mask, int nid,
 unsigned long shrink_slab(gfp_t gfp_mask, int nid, struct mem_cgroup *memcg,
 			  int priority)
 {
+	bool common_node = node_state(nid, N_MEMORY_COMMON);
 	unsigned long ret, freed = 0;
 	struct shrinker *shrinker;
 
@@ -674,6 +675,9 @@ unsigned long shrink_slab(gfp_t gfp_mask, int nid, struct mem_cgroup *memcg,
 			.nid = nid,
 			.memcg = memcg,
 		};
+
+		if (!common_node && !(shrinker->flags & SHRINKER_NUMA_AWARE))
+			continue;
 
 		if (!shrinker_try_get(shrinker))
 			continue;
