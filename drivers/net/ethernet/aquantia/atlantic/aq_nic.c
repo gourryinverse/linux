@@ -1653,6 +1653,10 @@ int aq_nic_setup_tc_mqprio(struct aq_nic_s *self, u32 tcs, u8 *prio_tc_map)
 	if (tcs == cfg->tcs || (tcs == 0 && !cfg->is_qos))
 		return 0;
 
+	/* dev_open() below would fail and leave the interface down */
+	if (!netif_device_present(self->ndev))
+		return -ENODEV;
+
 	ndev_running = netif_running(self->ndev);
 	if (ndev_running)
 		dev_close(self->ndev);

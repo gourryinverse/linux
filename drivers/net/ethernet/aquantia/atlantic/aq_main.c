@@ -61,7 +61,7 @@ struct net_device *aq_ndev_alloc(void)
 	return ndev;
 }
 
-int aq_ndev_open(struct net_device *ndev)
+int aq_ndev_hw_open(struct net_device *ndev)
 {
 	struct aq_nic_s *aq_nic = netdev_priv(ndev);
 	int err = 0;
@@ -83,7 +83,7 @@ err_exit:
 	return err;
 }
 
-int aq_ndev_close(struct net_device *ndev)
+int aq_ndev_hw_close(struct net_device *ndev)
 {
 	struct aq_nic_s *aq_nic = netdev_priv(ndev);
 	int err = 0;
@@ -92,6 +92,28 @@ int aq_ndev_close(struct net_device *ndev)
 	aq_nic_deinit(aq_nic, true);
 
 	return err;
+}
+
+int aq_ndev_open(struct net_device *ndev)
+{
+	struct aq_nic_s *aq_nic = netdev_priv(ndev);
+
+	/* Config change during a reset: reset_done() restarts the hardware */
+	if (aq_nic->reset_detached)
+		return 0;
+
+	return aq_ndev_hw_open(ndev);
+}
+
+int aq_ndev_close(struct net_device *ndev)
+{
+	struct aq_nic_s *aq_nic = netdev_priv(ndev);
+
+	/* Already stopped by reset_prepare() */
+	if (aq_nic->reset_detached)
+		return 0;
+
+	return aq_ndev_hw_close(ndev);
 }
 
 static netdev_tx_t aq_ndev_start_xmit(struct sk_buff *skb, struct net_device *ndev)

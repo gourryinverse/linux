@@ -375,6 +375,65 @@ static void aq_pci_shutdown(struct pci_dev *pdev)
 	}
 }
 
+static void aq_pci_reset_prepare(struct pci_dev *pdev)
+{
+	struct aq_nic_s *self = pci_get_drvdata(pdev);
+	struct net_device *ndev = self->ndev;
+
+	rtnl_lock();
+
+	/* Leave a suspended netdev alone */
+	self->reset_detached = netif_device_present(ndev);
+	if (self->reset_detached) {
+		netif_device_detach(ndev);
+		if (netif_running(ndev))
+			aq_ndev_hw_close(ndev);
+	}
+
+	rtnl_unlock();
+}
+
+static void aq_pci_reset_restart(struct aq_nic_s *self)
+{
+	struct net_device *ndev = self->ndev;
+	int err;
+
+	if (netif_running(ndev)) {
+		err = aq_ndev_hw_open(ndev);
+		if (err) {
+			netdev_err(ndev,
+				   "failed to restart after PCI reset: %d\n",
+				   err);
+			/* Leave it down, so that it can be opened again */
+			dev_close(ndev);
+		}
+	}
+
+	netif_device_attach(ndev);
+}
+
+static void aq_pci_reset_done(struct pci_dev *pdev)
+{
+	struct aq_nic_s *self = pci_get_drvdata(pdev);
+
+	rtnl_lock();
+
+	/* Reads during the reset have latched AQ_HW_FLAG_ERR_UNPLUG */
+	aq_utils_obj_clear(&self->aq_hw->flags, AQ_HW_FLAG_ERRORS);
+
+	if (self->reset_detached) {
+		aq_pci_reset_restart(self);
+		self->reset_detached = false;
+	}
+
+	rtnl_unlock();
+}
+
+static const struct pci_error_handlers aq_pci_err_handler = {
+	.reset_prepare = aq_pci_reset_prepare,
+	.reset_done = aq_pci_reset_done,
+};
+
 #ifdef CONFIG_PM
 static int aq_suspend_common(struct device *dev)
 {
@@ -468,6 +527,7 @@ static struct pci_driver aq_pci_driver = {
 	.probe = aq_pci_probe,
 	.remove = aq_pci_remove,
 	.shutdown = aq_pci_shutdown,
+	.err_handler = &aq_pci_err_handler,
 #ifdef CONFIG_PM
 	.driver.pm = &aq_pm_ops,
 #endif
