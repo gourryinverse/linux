@@ -870,6 +870,7 @@ static int aq_ptp_poll(struct napi_struct *napi, int budget)
 {
 	struct aq_ptp_s *aq_ptp = container_of(napi, struct aq_ptp_s, napi);
 	struct aq_nic_s *aq_nic = aq_ptp->aq_nic;
+	unsigned int vec_idx = aq_ptp->ptp_ring_param.vec_idx;
 	bool was_cleaned = false;
 	int work_done = 0;
 	int err;
@@ -933,13 +934,11 @@ static int aq_ptp_poll(struct napi_struct *napi, int budget)
 	if (was_cleaned)
 		work_done = budget;
 
-	if (work_done < budget) {
-		napi_complete_done(napi, work_done);
-		aq_nic->aq_hw_ops->hw_irq_enable(aq_nic->aq_hw,
-					BIT_ULL(aq_ptp->ptp_ring_param.vec_idx));
-	}
-
 err_exit:
+	if (work_done < budget && napi_complete_done(napi, work_done) &&
+	    !aq_utils_obj_test(&aq_nic->aq_hw->flags, AQ_HW_FLAG_ERRORS))
+		aq_nic->aq_hw_ops->hw_irq_enable(aq_nic->aq_hw, BIT_ULL(vec_idx));
+
 	return work_done;
 }
 
