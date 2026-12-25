@@ -305,6 +305,10 @@ static int aq_pci_probe(struct pci_dev *pdev,
 #endif
 	self->irqvecs = numvecs;
 
+	/* Restored by reset_done() if the function loses its configuration */
+	pci_save_state(pdev);
+	self->pci_state = pci_store_saved_state(pdev);
+
 	/* net device init */
 	aq_nic_cfg_start(self);
 
@@ -319,6 +323,7 @@ static int aq_pci_probe(struct pci_dev *pdev,
 	return 0;
 
 err_register:
+	kfree(self->pci_state);
 	aq_nic_free_vectors(self);
 	aq_pci_free_irq_vectors(self);
 err_hwinit:
@@ -342,6 +347,7 @@ static void aq_pci_remove(struct pci_dev *pdev)
 	struct aq_nic_s *self = pci_get_drvdata(pdev);
 
 	if (self->ndev) {
+		disable_delayed_work_sync(&self->pci_reset_task);
 		if (self->ndev->reg_state == NETREG_REGISTERED)
 			unregister_netdev(self->ndev);
 		aq_clear_rxnfc_all_rules(self);
@@ -351,6 +357,7 @@ static void aq_pci_remove(struct pci_dev *pdev)
 #endif
 		aq_nic_free_vectors(self);
 		aq_pci_free_irq_vectors(self);
+		kfree(self->pci_state);
 		iounmap(self->aq_hw->mmio);
 		kfree(self->aq_hw->priv);
 		kfree(self->aq_hw);
@@ -379,6 +386,9 @@ static void aq_pci_reset_prepare(struct pci_dev *pdev)
 {
 	struct aq_nic_s *self = pci_get_drvdata(pdev);
 	struct net_device *ndev = self->ndev;
+
+	/* No second reset if this one does not help */
+	disable_delayed_work(&self->pci_reset_task);
 
 	rtnl_lock();
 
@@ -415,18 +425,41 @@ static void aq_pci_reset_restart(struct aq_nic_s *self)
 static void aq_pci_reset_done(struct pci_dev *pdev)
 {
 	struct aq_nic_s *self = pci_get_drvdata(pdev);
+	bool restarted = false;
+	bool recovering;
+	u16 cmd;
+
+	recovering = aq_utils_obj_test(&self->flags, AQ_NIC_FLAG_ERR_UNPLUG);
+
+	/* The PCI core saved the configuration after it was lost */
+	pci_read_config_word(pdev, PCI_COMMAND, &cmd);
+	if (!(cmd & PCI_COMMAND_MEMORY) &&
+	    !pci_load_saved_state(pdev, self->pci_state)) {
+		pci_restore_state(pdev);
+		recovering = true;
+	}
 
 	rtnl_lock();
 
 	/* Reads during the reset have latched AQ_HW_FLAG_ERR_UNPLUG */
 	aq_utils_obj_clear(&self->aq_hw->flags, AQ_HW_FLAG_ERRORS);
+	aq_utils_obj_clear(&self->flags, AQ_NIC_FLAG_ERR_UNPLUG);
 
 	if (self->reset_detached) {
 		aq_pci_reset_restart(self);
 		self->reset_detached = false;
+		restarted = netif_running(self->ndev);
+	}
+
+	if (recovering) {
+		pci_read_config_word(pdev, PCI_COMMAND, &cmd);
+		netdev_info(self->ndev, "PCI function reset done (PCI command %#06x)%s\n",
+			    cmd, restarted ? ", restarted" : "");
 	}
 
 	rtnl_unlock();
+
+	enable_delayed_work(&self->pci_reset_task);
 }
 
 static const struct pci_error_handlers aq_pci_err_handler = {

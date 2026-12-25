@@ -136,12 +136,14 @@ struct aq_nic_s {
 	unsigned int packet_filter;
 	unsigned int power_state;
 	bool reset_detached;
+	struct pci_saved_state *pci_state;
 	u8 port;
 	const struct aq_hw_ops *aq_hw_ops;
 	const struct aq_fw_ops *aq_fw_ops;
 	struct aq_nic_cfg_s aq_nic_cfg;
 	struct timer_list service_timer;
 	struct work_struct service_task;
+	struct delayed_work pci_reset_task;
 	struct timer_list polling_timer;
 	struct aq_hw_link_status_s link_status;
 	struct {

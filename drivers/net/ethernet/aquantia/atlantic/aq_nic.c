@@ -19,6 +19,7 @@
 #include "aq_filters.h"
 
 #include <linux/moduleparam.h>
+#include <linux/pci.h>
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
 #include <linux/timer.h>
@@ -240,6 +241,52 @@ static irqreturn_t aq_linkstate_threaded_isr(int irq, void *private)
 	return IRQ_HANDLED;
 }
 
+#define AQ_NIC_PCI_RESET_RETRY	HZ
+
+static void aq_nic_pci_reset_task(struct work_struct *work)
+{
+	struct aq_nic_s *self = container_of(to_delayed_work(work),
+					     struct aq_nic_s, pci_reset_task);
+	int err;
+
+	/* Already reset, e.g. through sysfs */
+	if (!aq_utils_obj_test(&self->flags, AQ_NIC_FLAG_ERR_UNPLUG))
+		return;
+
+	if (!pci_device_is_present(self->pdev))
+		return;
+
+	/* remove() and shutdown() wait for this work with the lock held */
+	err = pci_try_reset_function(self->pdev);
+	if (err == -EAGAIN)
+		queue_delayed_work(system_freezable_wq, &self->pci_reset_task,
+				   AQ_NIC_PCI_RESET_RETRY);
+	else if (err)
+		netdev_err(self->ndev, "PCI function reset failed: %d\n", err);
+}
+
+/* All-ones from a device that still answers config cycles: it has lost its
+ * PCI configuration. reset_prepare() takes rtnl, hence the work item.
+ */
+static bool aq_nic_recover_lost_mmio(struct aq_nic_s *self)
+{
+	u16 cmd;
+
+	if (!aq_utils_obj_test(&self->aq_hw->flags, AQ_HW_FLAG_ERR_UNPLUG) ||
+	    !pci_device_is_present(self->pdev))
+		return false;
+
+	aq_utils_obj_set(&self->flags, AQ_NIC_FLAG_ERR_UNPLUG);
+	if (queue_delayed_work(system_freezable_wq, &self->pci_reset_task, 0)) {
+		pci_read_config_word(self->pdev, PCI_COMMAND, &cmd);
+		netdev_err(self->ndev,
+			   "registers read all-ones (PCI command %#06x), resetting the PCI function\n",
+			   cmd);
+	}
+
+	return true;
+}
+
 static void aq_nic_service_task(struct work_struct *work)
 {
 	struct aq_nic_s *self = container_of(work, struct aq_nic_s,
@@ -249,6 +296,9 @@ static void aq_nic_service_task(struct work_struct *work)
 	aq_ptp_service_task(self);
 
 	if (aq_utils_obj_test(&self->flags, AQ_NIC_FLAGS_IS_NOT_READY))
+		return;
+
+	if (aq_nic_recover_lost_mmio(self))
 		return;
 
 	err = aq_nic_update_link_status(self);
@@ -325,6 +375,7 @@ int aq_nic_ndev_register(struct aq_nic_s *self)
 	INIT_WORK(&self->service_task, aq_nic_service_task);
 	timer_setup(&self->service_timer, aq_nic_service_timer_cb, 0);
 	timer_setup(&self->polling_timer, aq_nic_polling_timer_cb, 0);
+	INIT_DELAYED_WORK(&self->pci_reset_task, aq_nic_pci_reset_task);
 
 	err = aq_nic_hw_prepare(self);
 	if (err)
@@ -422,6 +473,21 @@ struct net_device *aq_nic_get_ndev(struct aq_nic_s *self)
 	return self->ndev;
 }
 
+static int aq_nic_hw_reset(struct aq_nic_s *self)
+{
+	int err;
+
+	mutex_lock(&self->fwreq_mutex);
+	err = self->aq_hw_ops->hw_reset(self->aq_hw);
+	mutex_unlock(&self->fwreq_mutex);
+
+	/* The caller has to retry once the function has been reset */
+	if (err < 0)
+		aq_nic_recover_lost_mmio(self);
+
+	return err;
+}
+
 int aq_nic_init(struct aq_nic_s *self)
 {
 	struct aq_vec_s *aq_vec = NULL;
@@ -429,9 +495,7 @@ int aq_nic_init(struct aq_nic_s *self)
 	int err = 0;
 
 	self->power_state = AQ_HW_POWER_STATE_D0;
-	mutex_lock(&self->fwreq_mutex);
-	err = self->aq_hw_ops->hw_reset(self->aq_hw);
-	mutex_unlock(&self->fwreq_mutex);
+	err = aq_nic_hw_reset(self);
 	if (err < 0)
 		goto err_exit;
 	/* Restore default settings */
@@ -1483,9 +1547,10 @@ void aq_nic_deinit(struct aq_nic_s *self, bool link_down)
 	aq_ptp_ring_free(self);
 	aq_ptp_free(self);
 
-	/* May be invoked during hot unplug. */
+	/* May be invoked during hot unplug or with the registers unreachable. */
 	if (pci_device_is_present(self->pdev) &&
-	    likely(self->aq_fw_ops->deinit) && link_down) {
+	    likely(self->aq_fw_ops->deinit) && link_down &&
+	    !aq_utils_obj_test(&self->aq_hw->flags, AQ_HW_FLAG_ERR_UNPLUG)) {
 		mutex_lock(&self->fwreq_mutex);
 		self->aq_fw_ops->deinit(self->aq_hw);
 		mutex_unlock(&self->fwreq_mutex);
@@ -1533,6 +1598,8 @@ void aq_nic_shutdown(struct aq_nic_s *self)
 
 	if (!self->ndev)
 		return;
+
+	disable_delayed_work_sync(&self->pci_reset_task);
 
 	rtnl_lock();
 
