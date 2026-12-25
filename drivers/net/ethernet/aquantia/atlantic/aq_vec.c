@@ -19,6 +19,7 @@ struct aq_vec_s {
 	unsigned int rx_rings;
 	struct aq_ring_param_s aq_ring_param;
 	struct napi_struct napi;
+	bool napi_enabled;
 	struct aq_ring_s ring[AQ_CFG_TCS_MAX][2];
 };
 
@@ -243,6 +244,7 @@ int aq_vec_start(struct aq_vec_s *self)
 	}
 
 	napi_enable(&self->napi);
+	self->napi_enabled = true;
 
 err_exit:
 	return err;
@@ -262,7 +264,11 @@ void aq_vec_stop(struct aq_vec_s *self)
 						 &ring[AQ_VEC_RX_ID]);
 	}
 
-	napi_disable(&self->napi);
+	/* Not enabled if the start failed or this is a second stop */
+	if (self->napi_enabled) {
+		napi_disable(&self->napi);
+		self->napi_enabled = false;
+	}
 }
 
 void aq_vec_deinit(struct aq_vec_s *self)

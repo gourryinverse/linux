@@ -84,7 +84,9 @@ struct aq_ptp_s {
 	struct ptp_tx_timeout ptp_tx_timeout;
 
 	unsigned int idx_ptp_vector;
+	bool irq_requested;
 	struct napi_struct napi;
+	bool napi_enabled;
 
 	struct aq_ring_s ptp_tx;
 	struct aq_ring_s ptp_rx;
@@ -1033,6 +1035,7 @@ int aq_ptp_irq_alloc(struct aq_nic_s *aq_nic)
 	if (pdev->msix_enabled || pdev->msi_enabled) {
 		err = request_irq(pci_irq_vector(pdev, aq_ptp->idx_ptp_vector),
 				  aq_ptp_isr, 0, aq_nic->ndev->name, aq_ptp);
+		aq_ptp->irq_requested = !err;
 	} else {
 		err = -EINVAL;
 		goto err_exit;
@@ -1047,10 +1050,11 @@ void aq_ptp_irq_free(struct aq_nic_s *aq_nic)
 	struct aq_ptp_s *aq_ptp = aq_nic->aq_ptp;
 	struct pci_dev *pdev = aq_nic->pdev;
 
-	if (!aq_ptp)
+	if (!aq_ptp || !aq_ptp->irq_requested)
 		return;
 
 	free_irq(pci_irq_vector(pdev, aq_ptp->idx_ptp_vector), aq_ptp);
+	aq_ptp->irq_requested = false;
 }
 
 int aq_ptp_ring_init(struct aq_nic_s *aq_nic)
@@ -1136,6 +1140,7 @@ int aq_ptp_ring_start(struct aq_nic_s *aq_nic)
 	}
 
 	napi_enable(&aq_ptp->napi);
+	aq_ptp->napi_enabled = true;
 
 err_exit:
 	return err;
@@ -1155,7 +1160,10 @@ void aq_ptp_ring_stop(struct aq_nic_s *aq_nic)
 		aq_nic->aq_hw_ops->hw_ring_rx_stop(aq_nic->aq_hw,
 						   &aq_ptp->hwts_rx);
 
-	napi_disable(&aq_ptp->napi);
+	if (aq_ptp->napi_enabled) {
+		napi_disable(&aq_ptp->napi);
+		aq_ptp->napi_enabled = false;
+	}
 }
 
 void aq_ptp_ring_deinit(struct aq_nic_s *aq_nic)

@@ -322,6 +322,10 @@ int aq_nic_ndev_register(struct aq_nic_s *self)
 		goto err_exit;
 	}
 
+	INIT_WORK(&self->service_task, aq_nic_service_task);
+	timer_setup(&self->service_timer, aq_nic_service_timer_cb, 0);
+	timer_setup(&self->polling_timer, aq_nic_polling_timer_cb, 0);
+
 	err = aq_nic_hw_prepare(self);
 	if (err)
 		goto err_exit;
@@ -541,13 +545,9 @@ int aq_nic_start(struct aq_nic_s *self)
 	if (err)
 		goto err_exit;
 
-	INIT_WORK(&self->service_task, aq_nic_service_task);
-
-	timer_setup(&self->service_timer, aq_nic_service_timer_cb, 0);
 	aq_nic_service_timer_cb(&self->service_timer);
 
 	if (cfg->is_polling) {
-		timer_setup(&self->polling_timer, aq_nic_polling_timer_cb, 0);
 		mod_timer(&self->polling_timer, jiffies +
 			  AQ_CFG_POLLING_TIMER_INTERVAL);
 	} else {
